@@ -73,6 +73,8 @@ pub struct TerminalView {
     /// Where each instance's pane painted, for its mouse events.
     pub(super) pane_bounds: HashMap<u32, Bounds<Pixels>>,
     hovered: Option<u32>,
+    /// The tab row under the pointer, whose inline actions show: gpui `group_hover` toggling their display panics.
+    tab_hovered: Option<u32>,
     /// The instance a left button drag selects in.
     selecting: Option<u32>,
     /// The wheel's fraction of a line not scrolled yet.
@@ -205,6 +207,7 @@ impl TerminalView {
             metrics: None,
             pane_bounds: HashMap::new(),
             hovered: None,
+            tab_hovered: None,
             selecting: None,
             scroll_remainder: 0.,
             title_polling: false,
@@ -939,6 +942,7 @@ impl Workbench {
         let Some(index) = view.instances.iter().position(|instance| instance.id == id) else { return };
         let instance = view.instances.remove(index);
         view.pane_bounds.remove(&id);
+        view.tab_hovered = view.tab_hovered.filter(|hovered| *hovered != id);
         let in_editor = view.editor_instances.contains(&id);
         view.editor_instances.retain(|instance| *instance != id);
         view.active_editor = view.active_editor.filter(|active| *active != id);
@@ -1947,7 +1951,6 @@ impl Workbench {
                 let description = self.terminal_description(instance);
                 let row = div()
                     .id(("terminal-tab", id as usize))
-                    .group("terminal-tab")
                     .relative()
                     .debug_selector(move || format!("terminal-tab-{id}"))
                     .h(px(TAB_HEIGHT))
@@ -1978,15 +1981,25 @@ impl Workbench {
                     .children(instance.primary_status().and_then(|status| status.icon.map(|icon| div().ml(px(5.)).child(self.terminal_status_icon(id, icon, self.terminal_status_color(status.severity).unwrap_or(foreground))))))
                     .when(TABS_DEFAULT_WIDTH >= TABS_ACTIONBAR_MINIMUM_WIDTH, |row| {
                         row.child(
-                            // terminal.css: `.actions { display: none }`, shown on the hovered row.
+                            // terminal.css: `.actions { display: none }`, shown on the hovered row. The hover is the view's
+                            // (`tab_hovered`): a display that `group_hover` toggles between prepaint and paint panics.
                             div()
-                                .hidden()
+                                .debug_selector(move || format!("terminal-tab-actions-{id}"))
+                                .map(|actions| if view.tab_hovered == Some(id) { actions.flex() } else { actions.hidden() })
                                 .ml(px(6.))
-                                .group_hover("terminal-tab", |actions| actions.flex())
                                 .child(self.terminal_tab_action("split-horizontal", id, false, cx))
                                 .child(self.terminal_tab_action("trash", id, true, cx)),
                         )
                     })
+                    .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
+                        let view = &mut workbench.terminal_view;
+                        match hovered {
+                            true => view.tab_hovered = Some(id),
+                            false if view.tab_hovered == Some(id) => view.tab_hovered = None,
+                            false => return,
+                        }
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
                         workbench.terminal_view.set_active(id);
                         workbench.sync_terminals_to_host();
