@@ -942,7 +942,6 @@ impl Workbench {
         let Some(index) = view.instances.iter().position(|instance| instance.id == id) else { return };
         let instance = view.instances.remove(index);
         view.pane_bounds.remove(&id);
-        view.tab_hovered = view.tab_hovered.filter(|hovered| *hovered != id);
         let in_editor = view.editor_instances.contains(&id);
         view.editor_instances.retain(|instance| *instance != id);
         view.active_editor = view.active_editor.filter(|active| *active != id);
@@ -1567,7 +1566,7 @@ impl Workbench {
             .bg(background)
             .when(tabs_left, |body| body.flex_row_reverse())
             .child(panes)
-            .when(self.terminal_tabs_shown(), |body| body.child(self.terminal_tabs_list(tabs_left, cx)))
+            .when(self.terminal_tabs_shown(), |body| body.child(self.terminal_tabs_list(tabs_left, window.current_view(), cx)))
     }
 
     pub(super) fn terminal_pane(&self, id: u32, border_left: bool, border: gpui::Rgba, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1932,7 +1931,7 @@ impl Workbench {
 
     /// terminalTabsList.ts: one 22px row per terminal, `┌ ├ └` before the panes of a split group, the inline
     /// Split and Kill actions on hover once the list is wide enough.
-    fn terminal_tabs_list(&self, at_left: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn terminal_tabs_list(&self, at_left: bool, part: gpui::EntityId, cx: &mut Context<Self>) -> impl IntoElement {
         let view = &self.terminal_view;
         let foreground = self.foreground_or("foreground");
         let active_id = view.group_active_instance_id();
@@ -1981,8 +1980,7 @@ impl Workbench {
                     .children(instance.primary_status().and_then(|status| status.icon.map(|icon| div().ml(px(5.)).child(self.terminal_status_icon(id, icon, self.terminal_status_color(status.severity).unwrap_or(foreground))))))
                     .when(TABS_DEFAULT_WIDTH >= TABS_ACTIONBAR_MINIMUM_WIDTH, |row| {
                         row.child(
-                            // terminal.css: `.actions { display: none }`, shown on the hovered row. The hover is the view's
-                            // (`tab_hovered`): a display that `group_hover` toggles between prepaint and paint panics.
+                            // terminal.css: `.tabs-list .actions { display: none }`, `display: block` on the hovered row.
                             div()
                                 .debug_selector(move || format!("terminal-tab-actions-{id}"))
                                 .map(|actions| if view.tab_hovered == Some(id) { actions.flex() } else { actions.hidden() })
@@ -1998,7 +1996,7 @@ impl Workbench {
                             false if view.tab_hovered == Some(id) => view.tab_hovered = None,
                             false => return,
                         }
-                        cx.notify();
+                        gpui::App::notify(cx, part);
                     }))
                     .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
                         workbench.terminal_view.set_active(id);
